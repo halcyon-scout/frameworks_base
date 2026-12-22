@@ -187,14 +187,15 @@ final class VibrationStepConductor {
 
         waitForVibrationParamsIfRequired();
 
-        // Scale resolves the default amplitudes from the effect before scaling them.
-        mVibration.scaleEffects(mVibrationScaler);
-
         if (!mVibration.adaptToDevice(mDeviceAdapter)) {
             // Unable to adapt vibration effect for playback. This likely indicates the presence
             // of unsupported segments. The original effect will be ignored.
             return false;
         }
+        // Adaptation can insert fallback effects (for example, replacing an unsupported
+        // prebaked effect). Scale after adaptation so those newly inserted segments also have
+        // default amplitudes resolved before they are sent to the HAL.
+        mVibration.scaleEffects(mVibrationScaler);
         mNextSteps.offer(new StartCombinedVibrationStep(this, mVibration.getEffectToPlay()));
         mPendingVibrateSteps++;
         // Vibration will start playing in the Vibrator, following the effect timings and delays.
