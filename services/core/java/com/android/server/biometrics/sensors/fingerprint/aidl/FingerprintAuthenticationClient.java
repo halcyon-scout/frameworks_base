@@ -366,7 +366,7 @@ public class FingerprintAuthenticationClient
             mState = STATE_STARTED;
 
             final AidlSession session = getFreshDaemon();
-            if (session.hasContextMethods()) {
+            if (session.hasContextPointerMethods()) {
                 session.getSession().onPointerDownWithContext(pc);
             } else {
                 session.getSession().onPointerDown(pc.pointerId, (int) pc.x, (int) pc.y, pc.minor,
@@ -386,7 +386,7 @@ public class FingerprintAuthenticationClient
             mState = STATE_STARTED_PAUSED_ATTEMPTED;
 
             final AidlSession session = getFreshDaemon();
-            if (session.hasContextMethods()) {
+            if (session.hasContextPointerMethods()) {
                 session.getSession().onPointerUpWithContext(pc);
             } else {
                 session.getSession().onPointerUp(pc.pointerId);

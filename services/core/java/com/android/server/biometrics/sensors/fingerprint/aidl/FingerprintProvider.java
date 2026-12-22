@@ -51,6 +51,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.RemoteException;
 import android.os.ServiceManager;
+import android.os.SystemProperties;
 import android.os.UserHandle;
 import android.os.UserManager;
 import android.util.Slog;
@@ -761,9 +762,17 @@ public class FingerprintProvider implements IBinder.DeathRecipient, ServiceProvi
         return mFingerprintSensors.get(sensorId).getAuthenticatorIds().getOrDefault(userId, 0L);
     }
 
+    private boolean shouldSuppressPointerEvents(int sensorId) {
+        final FingerprintSensorPropertiesInternal props =
+                mFingerprintSensors.get(sensorId).getSensorProperties();
+        // Some optical HALs still need framework pointer events after display illumination.
+        return props.halHandlesDisplayTouches && !(props.isOpticalUdfps()
+                && SystemProperties.getBoolean("ro.vendor.fingerprint.legacy_pointer_events", false));
+    }
+
     @Override
     public void onPointerDown(long requestId, int sensorId, PointerContext pc) {
-        if (mFingerprintSensors.get(sensorId).getSensorProperties().halHandlesDisplayTouches) {
+        if (shouldSuppressPointerEvents(sensorId)) {
             return;
         }
         mFingerprintSensors.get(sensorId).getScheduler().getCurrentClientIfMatches(
@@ -778,7 +787,7 @@ public class FingerprintProvider implements IBinder.DeathRecipient, ServiceProvi
 
     @Override
     public void onPointerUp(long requestId, int sensorId, PointerContext pc) {
-        if (mFingerprintSensors.get(sensorId).getSensorProperties().halHandlesDisplayTouches) {
+        if (shouldSuppressPointerEvents(sensorId)) {
             return;
         }
         mFingerprintSensors.get(sensorId).getScheduler().getCurrentClientIfMatches(

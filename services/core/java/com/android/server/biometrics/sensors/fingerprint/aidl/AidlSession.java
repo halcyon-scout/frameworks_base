@@ -71,4 +71,15 @@ public class AidlSession {
     public boolean hasContextMethods() {
         return mHalInterfaceVersion >= 2;
     }
+
+    /**
+     * If pointer down/up should use the *WithContext variants. Some vendor HALs (e.g. Goodix
+     * optical sensors on Motorola devices) implement only the legacy pointer methods even at
+     * interface version 2+, so allow devices to opt out with
+     * ro.vendor.fingerprint.legacy_pointer_events=true.
+     */
+    public boolean hasContextPointerMethods() {
+        return hasContextMethods() && !android.os.SystemProperties.getBoolean(
+                "ro.vendor.fingerprint.legacy_pointer_events", false);
+    }
 }

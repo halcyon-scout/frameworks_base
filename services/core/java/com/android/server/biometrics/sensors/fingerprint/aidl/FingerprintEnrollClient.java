@@ -301,7 +301,7 @@ public class FingerprintEnrollClient extends EnrollClient<AidlSession> implement
             mIsPointerDown = true;
 
             final AidlSession session = getFreshDaemon();
-            if (session.hasContextMethods()) {
+            if (session.hasContextPointerMethods()) {
                 session.getSession().onPointerDownWithContext(pc);
             } else {
                 session.getSession().onPointerDown(pc.pointerId, (int) pc.x, (int) pc.y, pc.minor,
@@ -320,7 +320,7 @@ public class FingerprintEnrollClient extends EnrollClient<AidlSession> implement
             mIsPointerDown = false;
 
             final AidlSession session = getFreshDaemon();
-            if (session.hasContextMethods()) {
+            if (session.hasContextPointerMethods()) {
                 session.getSession().onPointerUpWithContext(pc);
             } else {
                 session.getSession().onPointerUp(pc.pointerId);
