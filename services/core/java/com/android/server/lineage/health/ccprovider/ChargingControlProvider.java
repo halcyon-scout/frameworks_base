@@ -86,7 +86,8 @@ public abstract class ChargingControlProvider {
      * @return Whether a notification should be posted
      */
     protected boolean onBatteryChanged(float currentPct, int targetPct) {
-        throw new RuntimeException("Unsupported operation");
+        Log.e(TAG, getClass().getSimpleName() + " does not support limit mode");
+        return false;
     }
 
     /**
@@ -104,7 +105,8 @@ public abstract class ChargingControlProvider {
      */
     protected boolean onBatteryChanged(float batteryPct, long startTime, long targetTime,
             int configMode) {
-        throw new RuntimeException("Unsupported operation");
+        Log.e(TAG, getClass().getSimpleName() + " does not support scheduled modes");
+        return false;
     }
 
     /**
