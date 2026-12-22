@@ -1253,4 +1253,8 @@
     Indicates whether to use the Alerts channel for storage notifications.
     -->
     <bool name="config_storageNotificationsUseAlertsChannel">false</bool>
+    <!-- Use the small clock while dozing, for panels that only light part of the screen in
+         AOD, where the large clock does not fit. -->
+    <bool name="config_aodSmallClock">false</bool>
+
 </resources>

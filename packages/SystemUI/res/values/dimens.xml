@@ -1145,6 +1145,18 @@
     <!-- The maximum offset in either direction that icons move to prevent burn-in on AOD. -->
     <dimen name="default_burn_in_prevention_offset">15dp</dimen>
 
+    <!-- AOD burn-in sweep area (Motorola style). The AOD content is moved inside
+         [top, bottom] by aod_burn_in_sweep_step px per time tick, plus a random horizontal
+         offset of up to aod_burn_in_sweep_x. Disabled while bottom <= top. -->
+    <dimen name="aod_burn_in_sweep_top">0px</dimen>
+    <dimen name="aod_burn_in_sweep_bottom">0px</dimen>
+    <dimen name="aod_burn_in_sweep_step">0px</dimen>
+    <dimen name="aod_burn_in_sweep_x">0px</dimen>
+
+    <!-- Bottom of the keyguard indication text on AOD, for panels that only light part of the
+         screen in AOD. 0 leaves it at its lockscreen position. -->
+    <dimen name="aod_indication_bottom">0px</dimen>
+
     <!-- The maximum offset for the under-display fingerprint sensor (UDFPS) icon in either
          direction that elements are moved to prevent burn-in on AOD-->
     <dimen name="udfps_burn_in_offset_x">7px</dimen>
