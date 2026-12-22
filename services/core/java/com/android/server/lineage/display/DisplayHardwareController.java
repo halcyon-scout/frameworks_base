@@ -221,6 +221,9 @@ public class DisplayHardwareController extends LiveDisplayFeature {
                 updateColorAdjustment();
             }
         }
+        if (isScreenOn()) {
+            updateAntiFlicker();
+        }
     }
 
     @Override
