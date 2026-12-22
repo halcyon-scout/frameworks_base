@@ -892,4 +892,10 @@ interface IAudioService {
     @EnforcePermission("MODIFY_PHONE_STATE")
     IAudioModeSession createAudioModeSession(in AudioModeSessionRequest request,
             in IAudioModeSessionCallback callback);
+
+    // Motorola extensions used by the stock Dolby DAX service (com.dolby.daxservice).
+    // Keep them last so existing transaction codes do not move.
+    int getStreamMaxVolumeBoost(int streamType);
+
+    int getActiveStreamType();
 }

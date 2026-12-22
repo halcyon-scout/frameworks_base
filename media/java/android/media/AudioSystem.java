@@ -261,6 +261,8 @@ public class AudioSystem
     /** @hide */
     public static final int AUDIO_FORMAT_DEFAULT        = 0;
     /** @hide */
+    public static final int AUDIO_FORMAT_PCM_16_BIT     = 0x1;
+    /** @hide */
     public static final int AUDIO_FORMAT_AAC            = 0x04000000;
     /** @hide */
     public static final int AUDIO_FORMAT_SBC            = 0x1F000000;
@@ -286,6 +288,7 @@ public class AudioSystem
             value = {
                 AUDIO_FORMAT_INVALID,
                 AUDIO_FORMAT_DEFAULT,
+                AUDIO_FORMAT_PCM_16_BIT,
                 AUDIO_FORMAT_AAC,
                 AUDIO_FORMAT_SBC,
                 AUDIO_FORMAT_APTX,
@@ -568,7 +571,7 @@ public class AudioSystem
                 return "AUDIO_FORMAT_DTS_UHD_P2";
 
             /* Aliases */
-            case /* AUDIO_FORMAT_PCM_16_BIT        */ 0x1:
+            case AUDIO_FORMAT_PCM_16_BIT:
                 return "AUDIO_FORMAT_PCM_16_BIT";        // (PCM | PCM_SUB_16_BIT)
             case /* AUDIO_FORMAT_PCM_8_BIT         */ 0x2:
                 return "AUDIO_FORMAT_PCM_8_BIT";        // (PCM | PCM_SUB_8_BIT)
