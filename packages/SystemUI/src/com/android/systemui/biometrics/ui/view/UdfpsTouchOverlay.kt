@@ -21,6 +21,7 @@ import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.Surface
 import android.widget.FrameLayout
+import com.android.systemui.biometrics.MotoPanelUdfpsDisplayMode
 import com.android.systemui.biometrics.UdfpsDisplayModeProvider
 import com.android.systemui.biometrics.UdfpsSurfaceView
 import com.android.systemui.res.R
@@ -51,6 +52,11 @@ class UdfpsTouchOverlay(context: Context, attrs: AttributeSet?) : FrameLayout(co
 
     fun configureDisplay(onDisplayConfigured: Runnable) {
         isDisplayConfigured = true
+        val provider = udfpsDisplayMode
+        if (provider is MotoPanelUdfpsDisplayMode) {
+            provider.enable(onDisplayConfigured)
+            return
+        }
         val gView = ghbmView
         if (gView != null) {
             gView.setGhbmIlluminationListener(this::doIlluminate)
