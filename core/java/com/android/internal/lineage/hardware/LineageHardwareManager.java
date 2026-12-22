@@ -277,8 +277,8 @@ public final class LineageHardwareManager {
                 return ServiceManager.waitForDeclaredService(
                         IAdaptiveBacklight.DESCRIPTOR + "/default");
             case FEATURE_ANTI_FLICKER:
-                return ServiceManager.waitForDeclaredService(
-                        IAntiFlicker.DESCRIPTOR + "/default");
+                // Anti-flicker is optional. LiveDisplay probes it on the system_server boot path.
+                return ServiceManager.checkService(IAntiFlicker.DESCRIPTOR + "/default");
             case FEATURE_AUTO_CONTRAST:
                 return ServiceManager.waitForDeclaredService(
                         IAutoContrast.DESCRIPTOR + "/default");
