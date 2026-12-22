@@ -32,6 +32,7 @@ import android.hardware.lights.Light;
 import android.hardware.lights.LightState;
 import android.hardware.lights.MultiLightEffect;
 import android.os.Binder;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -920,6 +921,11 @@ public class LightsService extends SystemService {
                 Flags.enableLightAnimations() && mVintfLights.get().getInterfaceVersion() >= 3;
 
             for (HwLight hwLight : mVintfLights.get().getLights()) {
+                // Scout's vendor HAL advertises a button backlight with no LED node.
+                // Leave it absent so power policy skips writes and button timeouts.
+                if (hwLight.type == LightType.BUTTONS && "scout".equals(Build.DEVICE)) {
+                    continue;
+                }
                 mLightsById.put(hwLight.id, new LightImpl(context, hwLight));
             }
         } catch (RemoteException ex) {
