@@ -16,6 +16,7 @@
 
 package com.android.systemui.keyguard.ui.viewmodel
 
+import android.content.Context
 import android.util.Log
 import android.util.MathUtils
 import androidx.compose.runtime.getValue
@@ -41,6 +42,7 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import javax.inject.Inject
 import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -75,6 +77,7 @@ constructor(
     private val aodToLockscreenTransitionViewModel: AodToLockscreenTransitionViewModel,
     private val occludedToLockscreenTransitionViewModel: OccludedToLockscreenTransitionViewModel,
     private val keyguardClockViewModel: KeyguardClockViewModel,
+    @ShadeDisplayAware private val context: Context,
 ) {
     private val TAG = "AodBurnInViewModel"
     private val burnInParams = MutableStateFlow(BurnInParameters())
@@ -204,11 +207,12 @@ constructor(
                     }
                 }
                 .map { Interpolators.FAST_OUT_SLOW_IN.getInterpolation(it.value) },
-            burnInInteractor.burnIn(
-                xDimenResourceId = R.dimen.burn_in_prevention_offset_x,
-                yDimenResourceId = R.dimen.burn_in_prevention_offset_y,
-            ),
+            burnInSource(params),
         ) { interpolated, burnIn ->
+            if (interpolated == 0f) {
+                // Out of AOD: the next AOD session sweeps from the laid-out position again.
+                sweepStartMs = 0L
+            }
             val useAltAod =
                 keyguardClockViewModel.currentClock.value
                     ?.config
@@ -226,6 +230,68 @@ constructor(
                 scaleClockOnly = useScaleOnly,
             )
         }
+    }
+    private var sweepStartMs = 0L
+
+    /**
+     * Burn-in movement for AOD. When the device sets an AOD sweep area, use the Motorola-style
+     * sweep: on every time tick the AOD content moves [R.dimen.aod_burn_in_sweep_step] px, up to
+     * the top of the area, down to the bottom and back, plus a random horizontal step. This keeps
+     * the content inside a panel AOD window and spreads wear over the whole area. Otherwise use
+     * the default AOSP offsets.
+     */
+    private fun burnInSource(params: BurnInParameters): Flow<BurnInModel> {
+        val res = context.resources
+        val areaTop = res.getDimensionPixelSize(R.dimen.aod_burn_in_sweep_top)
+        val areaBottom = res.getDimensionPixelSize(R.dimen.aod_burn_in_sweep_bottom)
+        val step = res.getDimensionPixelSize(R.dimen.aod_burn_in_sweep_step)
+        if (areaBottom <= areaTop || step <= 0) {
+            return burnInInteractor.burnIn(
+                xDimenResourceId = R.dimen.burn_in_prevention_offset_x,
+                yDimenResourceId = R.dimen.burn_in_prevention_offset_y,
+            )
+        }
+        val xStep = res.getDimensionPixelSize(R.dimen.aod_burn_in_sweep_x)
+        return keyguardInteractor.dozeTimeTick.map {
+            sweep(params, areaTop, areaBottom, step, xStep)
+        }
+    }
+
+    private fun sweep(
+        params: BurnInParameters,
+        areaTop: Int,
+        areaBottom: Int,
+        step: Int,
+        xStep: Int,
+    ): BurnInModel {
+        val now = System.currentTimeMillis()
+        if (sweepStartMs == 0L) sweepStartMs = now
+        val translationX = intArrayOf(-xStep, 0, xStep).random()
+        val contentTop = params.minBurnInViewY()
+        val contentBottom = params.maxBurnInViewY()
+        if (contentTop == Int.MAX_VALUE || contentBottom <= contentTop) {
+            return BurnInModel(translationX = translationX)
+        }
+        // Offsets that keep the content inside the area: lo moves it to the top, hi to the bottom.
+        val lo = areaTop - contentTop
+        val hi = areaBottom - contentBottom
+        val span = hi - lo
+        if (span <= 0) {
+            // Taller than the area: centre it and only move horizontally.
+            return BurnInModel(translationX = translationX, translationY = (lo + hi) / 2)
+        }
+        // Start from the laid-out position (clamped into the area), go up to the top, down to
+        // the bottom and back: a triangle wave of period 2 * span, step px per minute.
+        val start = min(max(0, lo), hi)
+        val cycleMs = 2L * span * MILLIS_PER_MINUTE / step
+        val moved = ((now - sweepStartMs) % cycleMs) * step / MILLIS_PER_MINUTE
+        val phase = (span - (start - lo) + moved) % (2L * span)
+        val y = lo + kotlin.math.abs(span - phase).toInt()
+        return BurnInModel(translationX = translationX, translationY = y)
+    }
+
+    private companion object {
+        const val MILLIS_PER_MINUTE = 60_000L
     }
 }
 
@@ -254,6 +320,10 @@ data class BurnInParameters(
     val topInset: () -> Int = { 0 },
     /** The min y-value of the visible elements on lockscreen */
     val minViewY: () -> Int = { Int.MAX_VALUE },
+    /** The laid-out top of the content that moves for burn-in on AOD */
+    val minBurnInViewY: () -> Int = { Int.MAX_VALUE },
+    /** The laid-out bottom of the content that moves for burn-in on AOD */
+    val maxBurnInViewY: () -> Int = { Int.MIN_VALUE },
     /** The current y translation of the view */
     val translationY: () -> Float? = { null },
     /** The current x translation of the view */

@@ -57,6 +57,10 @@ constructor(
     @Main private val mainDispatcher: CoroutineDispatcher,
 ) {
 
+    /** Progress of the transition to AOD, 1 while on AOD. */
+    val aodTransition: Flow<Float> =
+        keyguardTransitionInteractor.transitionValue(KeyguardState.AOD)
+
     /** Notifies when a new configuration is set */
     val configurationChange: Flow<Unit> = configurationInteractor.onAnyConfigurationChange
 
