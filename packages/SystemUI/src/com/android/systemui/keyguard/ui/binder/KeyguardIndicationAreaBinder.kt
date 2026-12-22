@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlin.math.min
 
 /**
  * Binds a keyguard indication area view to its view-model.
@@ -98,6 +99,9 @@ object KeyguardIndicationAreaBinder {
                             .flatMapLatest { defaultBurnInOffsetY ->
                                 viewModel.indicationAreaTranslationY(defaultBurnInOffsetY)
                             }
+                            .combine(viewModel.aodTransition) { translationY, aod ->
+                                translationY + aod * aodLift(view, indicationText)
+                            }
                             .collect { translationY -> view.translationY = translationY }
                     }
 
@@ -153,4 +157,21 @@ object KeyguardIndicationAreaBinder {
     )
 
     private const val TAG = "KeyguardIndicationAreaBinder"
+
+    /**
+     * On AOD, how far to move the indication area up so the bottom of its text sits at
+     * [R.dimen.aod_indication_bottom]: for panels that only light part of the screen in AOD.
+     * 0 when the device does not set it.
+     */
+    private fun aodLift(view: View, text: View): Float {
+        val target = view.resources.getDimensionPixelSize(R.dimen.aod_indication_bottom)
+        if (target <= 0 || !view.isLaidOut) return 0f
+        var bottom = text.bottom
+        var parent = text.parent as? View
+        while (parent != null && parent !== view) {
+            bottom += parent.top
+            parent = parent.parent as? View
+        }
+        return min(0, target - (view.top + bottom)).toFloat()
+    }
 }

@@ -72,6 +72,8 @@ import com.android.systemui.util.ui.stopAnimating
 import com.android.systemui.util.ui.value
 import com.google.android.msdl.data.model.MSDLToken
 import com.google.android.msdl.domain.MSDLPlayer
+import androidx.constraintlayout.widget.ConstraintHelper
+import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.DisposableHandle
@@ -461,6 +463,42 @@ object KeyguardRootViewBinder {
                 }
             if (calculatedMinViewY != burnInParams.value.minViewY()) {
                 burnInParams.update { current -> current.copy(minViewY = { calculatedMinViewY }) }
+            }
+
+            // Bounds of the content that burn-in translation moves on AOD.
+            var burnInTop = Int.MAX_VALUE
+            var burnInBottom = Int.MIN_VALUE
+            val burnInViews =
+                ((childViews[burnInLayerId] as? ConstraintHelper)
+                    ?.referencedIds
+                    // The 1 px anchor at the bottom of the screen is not content.
+                    ?.filter { it != R.id.burn_in_layer_empty_view }
+                    ?.mapNotNull {
+                    view.findViewById<View>(it)
+                } ?: emptyList()) +
+                    listOfNotNull(
+                        childViews[sliceViewId],
+                        childViews[largeClockId],
+                        childViews[largeClockDateId],
+                        childViews[aodPromotedNotificationId],
+                        childViews[aodNotificationIconContainerId],
+                    )
+            for (burnInView in burnInViews) {
+                if (isUserVisible(burnInView)) {
+                    burnInTop = min(burnInTop, burnInView.top)
+                    burnInBottom = max(burnInBottom, burnInView.bottom)
+                }
+            }
+            if (
+                burnInTop != burnInParams.value.minBurnInViewY() ||
+                    burnInBottom != burnInParams.value.maxBurnInViewY()
+            ) {
+                burnInParams.update { current ->
+                    current.copy(
+                        minBurnInViewY = { burnInTop },
+                        maxBurnInViewY = { burnInBottom },
+                    )
+                }
             }
         }
 
