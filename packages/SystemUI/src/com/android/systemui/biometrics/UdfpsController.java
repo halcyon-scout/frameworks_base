@@ -35,6 +35,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Rect;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.hardware.biometrics.BiometricFingerprintConstants;
 import android.hardware.biometrics.BiometricPrompt;
 import android.hardware.biometrics.SensorProperties;
@@ -47,7 +51,13 @@ import android.hardware.fingerprint.IUdfpsOverlayControllerCallback;
 import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.CancellationSignal;
+import android.database.ContentObserver;
+import android.graphics.Point;
+import com.android.systemui.keyguard.domain.interactor.DozeInteractor;
+import com.android.systemui.util.sensors.ProximityCheck;
+import com.android.systemui.util.sensors.ActivityDetectionProximitySensor;
 import android.os.Handler;
+import android.os.UserHandle;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Trace;
@@ -55,6 +65,7 @@ import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.Display;
 import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -148,6 +159,12 @@ import javax.inject.Inject;
 public class UdfpsController implements DozeReceiver, Dumpable {
     private static final String TAG = "UdfpsController";
     private static final long AOD_SEND_FINGER_UP_DELAY_MILLIS = 1000;
+    private static final int MOTO_TOUCH_GESTURE_SENSOR_TYPE = 65566;
+    private static final int MOTO_ZERO_TAP_DOWN = 2;
+    private static final int MOTO_ZERO_TAP_UP = 3;
+    private static final int MOTO_DOUBLE_TAP = 4;
+    private static final long MOTO_WAKE_TIMEOUT_MS = 1000;
+    private static final long MOTO_DISPLAY_CHECK_INTERVAL_MS = 16;
 
     private static final long MIN_UNCHANGED_INTERACTION_LOG_INTERVAL = 50;
 
@@ -230,6 +247,28 @@ public class UdfpsController implements DozeReceiver, Dumpable {
     private boolean mScreenOn;
     private Runnable mAodInterruptRunnable;
     private boolean mOnFingerDown;
+    private boolean mPanelPointerDownSent;
+    private final Handler mMainHandler;
+    private SensorManager mMotoGestureSensors;
+    private Runnable mCancelMotoDisplayCheck;
+
+    private final SensorEventListener mMotoGestureListener = new SensorEventListener() {
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            if (event.values.length == 0) {
+                return;
+            }
+            if (event.values[0] == MOTO_ZERO_TAP_DOWN) {
+                onMotoZeroTapDown();
+            } else if (event.values[0] == MOTO_ZERO_TAP_UP) {
+                cancelMotoDisplayCheck();
+                tryAodSendFingerUp();
+            }
+        }
+    };
     private boolean mAttemptedToDismissKeyguard;
     private final Set<Callback> mCallbacks = new HashSet<>();
 
@@ -264,6 +303,9 @@ public class UdfpsController implements DozeReceiver, Dumpable {
         @Override
         public void onScreenTurnedOff() {
             mScreenOn = false;
+            if (usesMotoPanelIllumination() && mOnFingerDown && mOverlay != null) {
+                onFingerUp(mOverlay.getRequestId(), mOverlay.getTouchOverlay());
+            }
         }
     };
 
@@ -272,6 +314,7 @@ public class UdfpsController implements DozeReceiver, Dumpable {
             new WakefulnessLifecycle.Observer() {
                 @Override
                 public void onStartedGoingToSleep() {
+                    cancelMotoDisplayCheck();
                     mLatencyTracker.onActionCancel(
                             ACTION_UDFPS_OVERLAY_ATTACHED_AFTER_GOING_TO_SLEEP);
                     mLatencyTracker.onActionStart(
@@ -481,7 +524,18 @@ public class UdfpsController implements DozeReceiver, Dumpable {
     }
 
     public void setUdfpsDisplayMode(@NonNull UdfpsDisplayModeProvider udfpsDisplayMode) {
-        mUdfpsDisplayMode = udfpsDisplayMode;
+        final var resources = mContext.getResources();
+        if (resources.getBoolean(com.android.systemui.res.R.bool.config_udfpsMotoPanelMode)) {
+            mUdfpsDisplayMode = new MotoPanelUdfpsDisplayMode(udfpsDisplayMode,
+                    resources.getInteger(
+                            com.android.systemui.res.R.integer.config_udfpsMotoPointerDownDelayMs));
+        } else {
+            mUdfpsDisplayMode = udfpsDisplayMode;
+        }
+    }
+
+    private boolean usesMotoPanelIllumination() {
+        return mUdfpsDisplayMode instanceof MotoPanelUdfpsDisplayMode && isOptical();
     }
 
     private final BroadcastReceiver mBroadcastReceiver = new BroadcastReceiver() {
@@ -579,6 +633,9 @@ public class UdfpsController implements DozeReceiver, Dumpable {
                     + mOverlay.getRequestId());
             return false;
         }
+        if (usesMotoPanelIllumination() && mIsAodInterruptActive) {
+            return true;
+        }
         if (event.getAction() == MotionEvent.ACTION_DOWN
                 || event.getAction() == MotionEvent.ACTION_HOVER_ENTER) {
             // Reset on ACTION_DOWN, start of new gesture
@@ -591,6 +648,9 @@ public class UdfpsController implements DozeReceiver, Dumpable {
             // It's possible on some devices to get duplicate touches from both doze and the
             // normal touch listener. Don't reset the down in this case to avoid duplicate downs
             if (!mIsAodInterruptActive) {
+                if (usesMotoPanelIllumination() && mOnFingerDown) {
+                    onFingerUp(requestId, mOverlay.getTouchOverlay());
+                }
                 mOnFingerDown = false;
             }
         }
@@ -610,6 +670,16 @@ public class UdfpsController implements DozeReceiver, Dumpable {
         mActivePointerId = processedTouch.getPointerOnSensorId();
         switch (processedTouch.getEvent()) {
             case DOWN:
+                if (usesMotoPanelIllumination() && !mPowerManager.isInteractive()
+                        && !mOnFingerDown && !mIsAodInterruptActive) {
+                    // AOD / notification pulse: the panel is dozing, so the illumination
+                    // handshake would fail. Wake it and run the same sequence as zero-tap,
+                    // which sends the finger-down once the panel is fully on.
+                    onMotoZeroTapDown();
+                    shouldPilfer = true;
+                    mFalsingManager.isFalseTouch(UDFPS_AUTHENTICATION);
+                    break;
+                }
                 if (shouldTryToDismissKeyguard()) {
                     tryDismissingKeyguard();
                 }
@@ -730,7 +800,11 @@ public class UdfpsController implements DozeReceiver, Dumpable {
             UserActivityNotifier userActivityNotifier,
             Lazy<WakefulnessLifecycle> wakefulnessLifecycle,
             MSDLPlayer msdlPlayer,
-            Lazy<SceneInteractor> sceneInteractorLazy) {
+            Lazy<SceneInteractor> sceneInteractorLazy,
+            Lazy<DozeInteractor> dozeInteractor,
+            @ActivityDetectionProximitySensor ProximityCheck motoProxCheck) {
+        mDozeInteractor = dozeInteractor;
+        mMotoProxCheck = motoProxCheck;
         mContext = context;
         mExecution = execution;
         mVibrator = vibrator;
@@ -743,6 +817,16 @@ public class UdfpsController implements DozeReceiver, Dumpable {
         mFingerprintManager = checkNotNull(fingerprintManager);
         mWindowManager = windowManager;
         mFgExecutor = fgExecutor;
+        mMainHandler = mainHandler;
+        mContext.getContentResolver().registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.DOUBLE_TAP_TO_WAKE), false,
+                new ContentObserver(mainHandler) {
+                    @Override
+                    public void onChange(boolean selfChange) {
+                        updateMotoDoubleTapListener();
+                    }
+                }, UserHandle.USER_ALL);
+        mainHandler.post(this::updateMotoDoubleTapListener);
         mStatusBarStateController = statusBarStateController;
         mKeyguardStateController = keyguardStateController;
         mKeyguardViewManager = statusBarKeyguardViewManager;
@@ -872,6 +956,10 @@ public class UdfpsController implements DozeReceiver, Dumpable {
             mOnFingerDown = false;
             mAttemptedToDismissKeyguard = false;
             mOrientationListener.enable();
+            if (requestReason == REASON_AUTH_KEYGUARD && usesMotoPanelIllumination()
+                    && mContext.getResources().getBoolean(R.bool.config_screen_off_udfps_enabled)) {
+                registerMotoGestureListener();
+            }
             if (mFingerprintManager != null) {
                 mFingerprintManager.onUdfpsUiEvent(FingerprintManager.UDFPS_UI_OVERLAY_SHOWN,
                         overlay.getRequestId(), mSensorProps.sensorId);
@@ -884,6 +972,11 @@ public class UdfpsController implements DozeReceiver, Dumpable {
     private void hideUdfpsOverlay() {
         mExecution.assertIsMainThread();
 
+        cancelMotoDisplayCheck();
+        if (mMotoGestureSensors != null) {
+            mMotoGestureSensors.unregisterListener(mMotoGestureListener);
+            mMotoGestureSensors = null;
+        }
         if (mOverlay != null) {
             // Reset the controller back to its starting state.
             final View oldView = mOverlay.getTouchOverlay();
@@ -904,11 +997,152 @@ public class UdfpsController implements DozeReceiver, Dumpable {
         mOrientationListener.disable();
     }
 
+    private boolean mMotoDoubleTapRegistered;
+    private static final long MOTO_DOUBLE_TAP_PROX_TIMEOUT_MS = 500;
+    private final Lazy<DozeInteractor> mDozeInteractor;
+    private final ProximityCheck mMotoProxCheck;
+
+    private final SensorEventListener mMotoDoubleTapListener = new SensorEventListener() {
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            if (event.values.length > 0 && event.values[0] == MOTO_DOUBLE_TAP) {
+                onMotoDoubleTap(event.values.length >= 3 ? event.values[1] : -1,
+                        event.values.length >= 3 ? event.values[2] : -1);
+            }
+        }
+    };
+
+    private boolean isMotoDoubleTapEnabled() {
+        return Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                Settings.Secure.DOUBLE_TAP_TO_WAKE, 0, UserHandle.USER_CURRENT) != 0;
+    }
+
+    /** Keep the Moto dt-gesture sensor armed while double-tap-to-wake is enabled. */
+    private void updateMotoDoubleTapListener() {
+        final SensorManager sensors = mContext.getSystemService(SensorManager.class);
+        if (sensors == null) return;
+        final boolean want = usesMotoPanelIllumination() && isMotoDoubleTapEnabled();
+        if (want == mMotoDoubleTapRegistered) return;
+        if (!want) {
+            sensors.unregisterListener(mMotoDoubleTapListener);
+            mMotoDoubleTapRegistered = false;
+            return;
+        }
+        for (Sensor sensor : sensors.getSensorList(MOTO_TOUCH_GESTURE_SENSOR_TYPE)) {
+            if (sensor.isWakeUpSensor() && "dt-gesture".equals(sensor.getName())
+                    && sensors.registerListener(mMotoDoubleTapListener, sensor,
+                            SensorManager.SENSOR_DELAY_NORMAL, mMainHandler)) {
+                mMotoDoubleTapRegistered = true;
+                return;
+            }
+        }
+        Log.w(TAG, "Moto double-tap sensor dt-gesture unavailable");
+    }
+
+    private void registerMotoGestureListener() {
+        final SensorManager sensors = mContext.getSystemService(SensorManager.class);
+        for (Sensor sensor : sensors.getSensorList(MOTO_TOUCH_GESTURE_SENSOR_TYPE)) {
+            if (sensor.isWakeUpSensor() && "dt-gesture".equals(sensor.getName())
+                    && sensors.registerListener(mMotoGestureListener, sensor,
+                            SensorManager.SENSOR_DELAY_FASTEST, mMainHandler)) {
+                mMotoGestureSensors = sensors;
+                return;
+            }
+        }
+        Log.w(TAG, "Moto UDFPS wake-up sensor dt-gesture unavailable");
+    }
+
+    private boolean canUseMotoZeroTap(UdfpsControllerOverlay overlay, int userId) {
+        return mOverlay == overlay && overlay.getRequestReason() == REASON_AUTH_KEYGUARD
+                && overlay.getTouchOverlay() != null
+                && mSelectedUserInteractor.getSelectedUserId() == userId
+                && isScreenOffUnlockEnabled()
+                && mKeyguardStateController.isShowing() && !mKeyguardStateController.isOccluded()
+                && mKeyguardUpdateMonitor.isFingerprintDetectionRunning();
+    }
+
+    /** Mirrors DozeTriggers' tap handling: pocket check, tap position for the reveal, wake. */
+    private void onMotoDoubleTap(float screenX, float screenY) {
+        if (mPowerManager.isInteractive() || !isMotoDoubleTapEnabled()) {
+            return;
+        }
+        mMotoProxCheck.check(MOTO_DOUBLE_TAP_PROX_TIMEOUT_MS, near -> {
+            if (near != null && near) {
+                Log.i(TAG, "Moto double tap dropped: proximity near");
+                return;
+            }
+            if (mPowerManager.isInteractive()) {
+                return;
+            }
+            if (screenX >= 0 && screenY >= 0) {
+                mDozeInteractor.get().setLastTapToWakePosition(
+                        new Point((int) screenX, (int) screenY));
+            }
+            Log.i(TAG, "Moto double tap waking display at " + screenX + "," + screenY);
+            mPowerManager.wakeUp(mSystemClock.uptimeMillis(), PowerManager.WAKE_REASON_TAP,
+                    "com.android.systemui:DOUBLE_TAP");
+        });
+    }
+
+    private void onMotoZeroTapDown() {
+        final UdfpsControllerOverlay overlay = mOverlay;
+        final int userId = mSelectedUserInteractor.getSelectedUserId();
+        if (overlay == null || mPowerManager.isInteractive() || mCancelMotoDisplayCheck != null
+                || mOnFingerDown || mIsAodInterruptActive || !canUseMotoZeroTap(overlay, userId)) {
+            return;
+        }
+
+        final long now = mSystemClock.uptimeMillis();
+        Log.d(TAG, "Moto zero-tap waking display for UDFPS");
+        mPowerManager.wakeUp(now, PowerManager.WAKE_REASON_GESTURE, "com.android.systemui:UDFPS");
+        waitForMotoDisplay(overlay, userId, now + MOTO_WAKE_TIMEOUT_MS);
+    }
+
+    private boolean isMotoDisplayReady(View view) {
+        final Display display = view.getDisplay();
+        return mScreenOn && mPowerManager.isInteractive()
+                && display != null && display.getCommittedState() == Display.STATE_ON;
+    }
+
+    private void waitForMotoDisplay(UdfpsControllerOverlay overlay, int userId, long deadline) {
+        mCancelMotoDisplayCheck = null;
+        final long now = mSystemClock.uptimeMillis();
+        if (now >= deadline || mOnFingerDown || !canUseMotoZeroTap(overlay, userId)) {
+            return;
+        }
+        if (!isMotoDisplayReady(overlay.getTouchOverlay())) {
+            mCancelMotoDisplayCheck = mFgExecutor.executeDelayed(
+                    () -> waitForMotoDisplay(overlay, userId, deadline),
+                    MOTO_DISPLAY_CHECK_INTERVAL_MS);
+            return;
+        }
+        mIsAodInterruptActive = true;
+        mCancelAodFingerUpAction = mFgExecutor.executeDelayed(this::tryAodSendFingerUp,
+                AOD_SEND_FINGER_UP_DELAY_MILLIS);
+        // The IC has already localized the touch to the FOD area.
+        final Rect bounds = mOverlayParams.getSensorBounds();
+        onFingerDown(overlay.getRequestId(), MotionEvent.INVALID_POINTER_ID,
+                bounds.exactCenterX(), bounds.exactCenterY(), 0f, 0f, 0f, now, now, true);
+    }
+
+    private void cancelMotoDisplayCheck() {
+        if (mCancelMotoDisplayCheck != null) {
+            mCancelMotoDisplayCheck.run();
+            mCancelMotoDisplayCheck = null;
+        }
+    }
+
     private void unconfigureDisplay(View view) {
         if (!isOptical() || !(view instanceof UdfpsTouchOverlay udfpsView)) {
             return;
         }
         if (udfpsView.isDisplayConfigured()) {
+            if (usesMotoPanelIllumination() && !mPanelPointerDownSent) {
+                mLatencyTracker.onActionCancel(ACTION_UDFPS_ILLUMINATE);
+            }
             udfpsView.unconfigureDisplay();
         }
     }
@@ -920,7 +1154,8 @@ public class UdfpsController implements DozeReceiver, Dumpable {
      * fingerprint sensor.
      */
     void onAodInterrupt(int screenX, int screenY, float major, float minor) {
-        if (mIsAodInterruptActive) {
+        // Moto zero-tap uses the wake-up gesture listener and waits for panel power.
+        if (usesMotoPanelIllumination() || mIsAodInterruptActive) {
             return;
         }
 
@@ -985,7 +1220,7 @@ public class UdfpsController implements DozeReceiver, Dumpable {
                         mContext.getContentResolver(),
                         Settings.Secure.SCREEN_OFF_UNLOCK_UDFPS_ENABLED,
                         0,
-                        mContext.getUserId()) != 0;
+                        mSelectedUserInteractor.getSelectedUserId()) != 0;
     }
 
     /**
@@ -1093,6 +1328,13 @@ public class UdfpsController implements DozeReceiver, Dumpable {
                     + " current: " + mOverlay.getRequestId());
             return;
         }
+        final UdfpsControllerOverlay overlay = mOverlay;
+        final View view = overlay.getTouchOverlay();
+        final boolean useMotoPanel = usesMotoPanelIllumination();
+        if (useMotoPanel && (!(view instanceof UdfpsTouchOverlay) || !isMotoDisplayReady(view)
+                || (isAod && !mIsAodInterruptActive))) {
+            return;
+        }
         if (isOptical()) {
             mLatencyTracker.onActionStart(ACTION_UDFPS_ILLUMINATE);
         }
@@ -1111,16 +1353,36 @@ public class UdfpsController implements DozeReceiver, Dumpable {
             mDeviceEntryFaceAuthInteractor.onUdfpsSensorTouched();
         }
         mOnFingerDown = true;
-        mFingerprintManager.onPointerDown(requestId, mSensorProps.sensorId, pointerId, x, y,
-                minor, major, orientation, time, gestureStart, isAod);
-        Trace.endAsyncSection("UdfpsController.e2e.onPointerDown", 0);
-
-        final View view = mOverlay.getTouchOverlay();
-        if (isOptical() && view instanceof UdfpsTouchOverlay udfpsView) {
-            if (mIgnoreRefreshRate) {
+        final int sensorId = mSensorProps.sensorId;
+        if (useMotoPanel) {
+            final int touchUserId = mSelectedUserInteractor.getSelectedUserId();
+            final UdfpsTouchOverlay udfpsView = (UdfpsTouchOverlay) view;
+            udfpsView.configureDisplay(() -> {
+                if (!mOnFingerDown || mOverlay != overlay || mSensorProps.sensorId != sensorId) {
+                    return;
+                }
+                if (!isMotoDisplayReady(view)
+                        || (isAod && !canUseMotoZeroTap(overlay, touchUserId))) {
+                    onFingerUp(requestId, view);
+                    return;
+                }
+                mPanelPointerDownSent = true;
+                Log.d(TAG, "Dispatching pointer-down after panel illumination");
+                mFingerprintManager.onPointerDown(requestId, sensorId, pointerId, x, y,
+                        minor, major, orientation, time, gestureStart, isAod);
+                Trace.endAsyncSection("UdfpsController.e2e.onPointerDown", 0);
                 dispatchOnUiReady(requestId);
-            } else {
-                udfpsView.configureDisplay(() -> dispatchOnUiReady(requestId));
+            });
+        } else {
+            mFingerprintManager.onPointerDown(requestId, sensorId, pointerId, x, y,
+                    minor, major, orientation, time, gestureStart, isAod);
+            Trace.endAsyncSection("UdfpsController.e2e.onPointerDown", 0);
+            if (isOptical() && view instanceof UdfpsTouchOverlay udfpsView) {
+                if (mIgnoreRefreshRate) {
+                    dispatchOnUiReady(requestId);
+                } else {
+                    udfpsView.configureDisplay(() -> dispatchOnUiReady(requestId));
+                }
             }
         }
 
@@ -1162,8 +1424,12 @@ public class UdfpsController implements DozeReceiver, Dumpable {
         mActivePointerId = MotionEvent.INVALID_POINTER_ID;
         mAcquiredReceived = false;
         if (mOnFingerDown) {
-            mFingerprintManager.onPointerUp(requestId, mSensorProps.sensorId, pointerId, x,
-                    y, minor, major, orientation, time, gestureStart, isAod);
+            if (!usesMotoPanelIllumination() || mPanelPointerDownSent) {
+                final boolean motoZeroTap = usesMotoPanelIllumination() && mIsAodInterruptActive;
+                mFingerprintManager.onPointerUp(requestId, mSensorProps.sensorId,
+                        motoZeroTap ? MotionEvent.INVALID_POINTER_ID : pointerId,
+                        x, y, minor, major, orientation, time, gestureStart, isAod || motoZeroTap);
+            }
             if (isOptical()) {
                 for (Callback cb : mCallbacks) {
                     cb.onFingerUp();
@@ -1172,6 +1438,7 @@ public class UdfpsController implements DozeReceiver, Dumpable {
         }
         mOnFingerDown = false;
         unconfigureDisplay(view);
+        mPanelPointerDownSent = false;
         cancelAodSendFingerUpAction();
     }
 
