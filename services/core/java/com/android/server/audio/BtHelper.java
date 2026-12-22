@@ -58,6 +58,7 @@ import android.media.BluetoothProfileConnectionInfo;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.Process;
+import android.os.SystemProperties;
 import android.os.UserHandle;
 import android.text.TextUtils;
 import android.util.IntArray;
@@ -912,6 +913,19 @@ public class BtHelper {
         }
         Pair<Integer, Boolean> codecAndChanged =
                 getCodec(device, profile);
+        if (profile == BluetoothProfile.A2DP
+                && SystemProperties.getBoolean("bluetooth.a2dp_offload.speakers_only", false)
+                && SystemProperties.getBoolean("ro.bluetooth.a2dp_offload.supported", false)
+                && !SystemProperties.getBoolean("persist.bluetooth.a2dp_offload.disabled", false)) {
+            BluetoothClass deviceClass = device.getBluetoothClass();
+            if (deviceClass == null
+                    || deviceClass.getDeviceClass()
+                            != BluetoothClass.Device.AUDIO_VIDEO_LOUDSPEAKER) {
+                // Scout's primary A2DP ports match SBC and AAC. PCM selects the Bluetooth
+                // module for peers that must keep the software encoder and spatializer.
+                return new Pair<>(AudioSystem.AUDIO_FORMAT_PCM_16_BIT, codecAndChanged.second);
+            }
+        }
         if (codecAndChanged.first == AudioSystem.AUDIO_FORMAT_DEFAULT) {
             AudioService.sDeviceLogger.enqueue(new EventLogger.StringEvent(
                     "getCodec DEFAULT from " + source + " fallback to "

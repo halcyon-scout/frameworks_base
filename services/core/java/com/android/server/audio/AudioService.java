@@ -6630,6 +6630,21 @@ public class AudioService extends IAudioService.Stub
         return (getVssForStreamOrDefault(streamType).getMaxIndex() + 5) / 10;
     }
 
+    /**
+     * Motorola extension: maximum music index including any speaker volume boost.
+     * Scout has no additional boost steps.
+     */
+    @Override
+    public int getStreamMaxVolumeBoost(int streamType) {
+        return streamType == AudioManager.STREAM_MUSIC ? getStreamMaxVolume(streamType) : -1;
+    }
+
+    /** Motorola extension: the stream that volume keys would currently control. */
+    @Override
+    public int getActiveStreamType() {
+        return getActiveStreamType(AudioManager.USE_DEFAULT_STREAM_TYPE);
+    }
+
     /** @see AudioManager#getStreamMinVolumeInt(int)
      * Part of service interface, check permissions here */
     public int getStreamMinVolume(int streamType) {
