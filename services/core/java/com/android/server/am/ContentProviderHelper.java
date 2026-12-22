@@ -364,6 +364,14 @@ public class ContentProviderHelper {
                         conn = null;
                         dyingProc = cpr.mProc;
                     } else {
+                        // A cached Photos client can acquire the existing OEM provider
+                        // without raising its oom_adj. Thaw before the first sync query,
+                        // after the usual permission, connection and liveness checks.
+                        if ("com.motorola.camera5.provider.photos.specialtype".equals(name)
+                                && "com.motorola.camera5".equals(cpi.packageName)
+                                && "com.google.android.apps.photos".equals(callingPackage)) {
+                            mService.unfreezeTemporarily(cpr.mProc, OOM_ADJ_REASON_GET_PROVIDER);
+                        }
                         cpr.mProc.setVerifiedAdj(cpr.mProc.getSetAdj());
                         FrameworkStatsLog.write(
                                 PROVIDER_ACQUISITION_EVENT_REPORTED,
