@@ -17,6 +17,8 @@ import android.content.IntentFilter;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Handler;
+import android.os.IBinder;
+import android.os.IServiceCallback;
 import android.os.RemoteException;
 import android.os.ServiceManager;
 import android.text.format.DateUtils;
@@ -40,7 +42,13 @@ import static com.android.internal.lineage.health.HealthInterface.MODE_MANUAL;
 import static com.android.internal.lineage.health.HealthInterface.MODE_LIMIT;
 
 public class ChargingControlController extends LineageHealthFeature {
-    private final IChargingControl mChargingControl;
+    private volatile IChargingControl mChargingControl;
+    private long mNextBoundary;
+    private boolean mPlugged;
+    private final AlarmManager.OnAlarmListener mBoundary = () -> {
+        mNextBoundary = 0;
+        updateChargeControl();
+    };
     private final ContentResolver mContentResolver;
     private ChargingControlNotification mChargingNotification;
     private LineageHealthBatteryBroadcastReceiver mBattReceiver;
@@ -103,7 +111,11 @@ public class ChargingControlController extends LineageHealthFeature {
         mDefaultLimit = mContext.getResources().getInteger(
                 R.integer.config_defaultChargingControlLimit);
 
-        // Set up charging control providers
+        bindProviders(mChargingControl);
+    }
+
+    private void bindProviders(IChargingControl service) {
+        mChargingControl = service;
         mDeadline = new Deadline(mChargingControl, mContext);
         mLimit = new Limit(mChargingControl, mContext);
         mToggle = new Toggle(mChargingControl, mContext);
@@ -117,7 +129,9 @@ public class ChargingControlController extends LineageHealthFeature {
             } else if (mDeadline.isSupported()) {
                 mCurrentProvider = mDeadline;
             } else {
-                Log.wtf(TAG, "No charging control provider is supported");
+                // A replacement service may die while its capabilities are queried.
+                Log.e(TAG, "No charging control provider is available");
+                mCurrentProvider = mLimit;
             }
         }
     }
@@ -148,12 +162,12 @@ public class ChargingControlController extends LineageHealthFeature {
             return false;
         }
 
-        mCurrentProvider = getProviderForMode(mode);
-
-        if (mCurrentProvider == null) {
+        ChargingControlProvider provider = getProviderForMode(mode);
+        if (provider == null) {
             return false;
         }
 
+        mCurrentProvider = provider;
         putInt(Settings.System.CHARGING_CONTROL_MODE, mode);
         return true;
     }
@@ -238,6 +252,7 @@ public class ChargingControlController extends LineageHealthFeature {
     private void updateBatteryInfo(Intent intent) {
         int battStatus = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
         int battPlugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+        mPlugged = battPlugged != 0;
         if (battStatus == BatteryManager.BATTERY_STATUS_FULL) {
             mIsControlCancelledOnce = false;
         }
@@ -272,6 +287,42 @@ public class ChargingControlController extends LineageHealthFeature {
             return;
         }
 
+        // Reconcile persisted settings when init replaces the HAL process.
+        try {
+            ServiceManager.registerForNotifications(IChargingControl.DESCRIPTOR + "/default",
+                    new IServiceCallback.Stub() {
+                        @Override
+                        public void onRegistration(String name, IBinder binder) {
+                            mHandler.post(() -> {
+                                if (binder == mChargingControl.asBinder() || !binder.isBinderAlive()) {
+                                    return;
+                                }
+                                bindProviders(IChargingControl.Stub.asInterface(binder));
+                                if (isEnabled() && !mIsControlCancelledOnce) {
+                                    // Let disable() release a previous hold even
+                                    // if the alarm disappeared during restart.
+                                    mCurrentProvider.enable();
+                                } else {
+                                    mCurrentProvider.reset();
+                                }
+                                updateBatteryInfo();
+                                updateChargeControl();
+                            });
+                        }
+                    });
+        } catch (RemoteException e) {
+            Log.e(TAG, "Could not observe charging HAL restarts", e);
+        }
+
+        // Battery monitoring stops while disabled. A failed reset gets
+        // another opportunity on cable insertion without a timer.
+        mContext.registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                mLimit.retryPendingReset();
+            }
+        }, new IntentFilter(Intent.ACTION_POWER_CONNECTED), null, mHandler);
+
         // Register setting observer
         registerSettings(MODE_URI, LIMIT_URI, ENABLED_URI, START_TIME_URI, TARGET_TIME_URI);
 
@@ -282,7 +333,8 @@ public class ChargingControlController extends LineageHealthFeature {
         try {
             return isSupported() && (mChargingControl.getSupportedMode() & mode) != 0;
         } catch (RemoteException e) {
-            throw new RuntimeException(e);
+            Log.w(TAG, "Charging HAL unavailable", e);
+            return false;
         }
     }
 
@@ -294,6 +346,11 @@ public class ChargingControlController extends LineageHealthFeature {
     }
 
     protected void setChargingCancelledOnce() {
+        mHandler.post(this::cancelOnceOnHandler);
+    }
+
+    private void cancelOnceOnHandler() {
+        scheduleBoundary(0);
         mIsControlCancelledOnce = true;
 
         if (mCurrentProvider.requiresBatteryLevelMonitoring()) {
@@ -309,7 +366,7 @@ public class ChargingControlController extends LineageHealthFeature {
                     resetInternalState();
                     mContext.unregisterReceiver(this);
                 }
-            }, disconnectFilter);
+            }, disconnectFilter, null, mHandler);
         }
 
         mCurrentProvider.disable();
@@ -323,7 +380,7 @@ public class ChargingControlController extends LineageHealthFeature {
              mContext.unregisterReceiver(mBattReceiver);
         }
         IntentFilter battFilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
-        mContext.registerReceiver(mBattReceiver, battFilter);
+        mContext.registerReceiver(mBattReceiver, battFilter, null, mHandler);
     }
 
     private void onPowerDisconnected() {
@@ -404,8 +461,21 @@ public class ChargingControlController extends LineageHealthFeature {
         return new ChargeTime(startTime, targetTime);
     }
 
+    // A suspended battery may not generate a broadcast at the top-up time.
+    private void scheduleBoundary(long when) {
+        if (when == mNextBoundary) return;
+        AlarmManager alarms = mContext.getSystemService(AlarmManager.class);
+        if (alarms == null) return;
+        if (mNextBoundary != 0) alarms.cancel(mBoundary);
+        mNextBoundary = when;
+        if (when != 0) {
+            alarms.setExact(AlarmManager.RTC_WAKEUP, when, TAG, mBoundary, mHandler);
+        }
+    }
+
     protected void updateChargeControl() {
         if (!isEnabled() || mIsControlCancelledOnce || !mIsPowerConnected) {
+            scheduleBoundary(0);
             mCurrentProvider.disable();
             mChargingNotification.cancel();
             return;
@@ -414,15 +484,40 @@ public class ChargingControlController extends LineageHealthFeature {
         int mode = getMode();
         int limit = getLimit();
 
-        mCurrentProvider.enable();
+        try {
+            updateProvider(mode, limit);
+        } catch (RuntimeException e) {
+            // A provider that cannot handle the stored mode must not crash system_server.
+            scheduleBoundary(0);
+            Log.e(TAG, "Charging control update failed for mode " + mode, e);
+            mCurrentProvider.disable();
+            mChargingNotification.cancel();
+        }
+    }
 
+    private void updateProvider(int mode, int limit) {
         if (mode == MODE_LIMIT) {
+            scheduleBoundary(0);
+            mCurrentProvider.enable();
             if (mCurrentProvider.update(mBatteryPct, limit)) {
                 mChargingNotification.post(limit, mBatteryPct >= limit);
+            } else {
+                mChargingNotification.cancel();
             }
         } else {
             ChargeTime chargeTime = getChargeTime();
-            if (chargeTime != null) {
+            if (chargeTime == null) {
+                scheduleBoundary(0);
+                // Removing the alarm invalidates any hold from the old window.
+                mCurrentProvider.disable();
+                mChargingNotification.cancel();
+            } else {
+                mCurrentProvider.enable();
+                long now = System.currentTimeMillis();
+                long start = chargeTime.getStartTime();
+                long topUp = chargeTime.getTargetTime() - Limit.TOP_UP_MS;
+                scheduleBoundary(mPlugged && mCurrentProvider == mLimit && now < topUp
+                        ? (now < start ? start : topUp) : 0);
                 if (mCurrentProvider.update(mBatteryPct, chargeTime.getStartTime(),
                         chargeTime.getTargetTime(), mode)) {
                     mChargingNotification.post(chargeTime.getTargetTime(),
@@ -444,7 +539,8 @@ public class ChargingControlController extends LineageHealthFeature {
                         updateChargeControl();
                     }
                 };
-                mContext.registerReceiver(mAlarmBroadcastReceiver, alarmChangedFilter);
+                mContext.registerReceiver(mAlarmBroadcastReceiver, alarmChangedFilter,
+                        null, mHandler);
             }
         } else {
             if (mAlarmBroadcastReceiver != null) {
@@ -477,7 +573,7 @@ public class ChargingControlController extends LineageHealthFeature {
                     mContext.unregisterReceiver(mBattReceiver);
                 }
                 IntentFilter battFilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
-                mContext.registerReceiver(mBattReceiver, battFilter);
+                mContext.registerReceiver(mBattReceiver, battFilter, null, mHandler);
                 Log.i(TAG, "Enabled charging control, start monitoring battery");
             } else {
                 if (mBattReceiver != null) {
