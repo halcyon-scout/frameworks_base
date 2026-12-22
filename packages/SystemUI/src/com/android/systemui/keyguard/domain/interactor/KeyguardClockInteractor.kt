@@ -17,6 +17,7 @@
 
 package com.android.systemui.keyguard.domain.interactor
 
+import android.content.Context
 import android.util.Log
 import com.android.keyguard.ClockEventController
 import com.android.systemui.dagger.SysUISingleton
@@ -31,7 +32,9 @@ import com.android.systemui.keyguard.shared.model.KeyguardState.LOCKSCREEN
 import com.android.systemui.media.controls.domain.pipeline.interactor.MediaCarouselInteractor
 import com.android.systemui.plugins.keyguard.ui.clocks.ClockController
 import com.android.systemui.plugins.keyguard.ui.clocks.ClockId
+import com.android.systemui.res.R
 import com.android.systemui.scene.shared.flag.SceneContainerFlag
+import com.android.systemui.shade.ShadeDisplayAware
 import com.android.systemui.shade.domain.interactor.ShadeModeInteractor
 import com.android.systemui.statusbar.notification.domain.interactor.ActiveNotificationsInteractor
 import com.android.systemui.statusbar.notification.domain.interactor.HeadsUpNotificationInteractor
@@ -67,7 +70,15 @@ constructor(
     @Application private val applicationScope: CoroutineScope,
     val keyguardClockRepository: KeyguardClockRepository,
     private val wallpaperFocalAreaInteractor: WallpaperFocalAreaInteractor,
+    @ShadeDisplayAware context: Context,
 ) {
+    /**
+     * Whether to use the small clock while dozing, for panels that only light part of the
+     * screen in AOD, where the large clock does not fit.
+     */
+    private val smallClockOnAod: Boolean =
+        context.resources.getBoolean(R.bool.config_aodSmallClock)
+
     private val isOnAod: Flow<Boolean> =
         keyguardTransitionInteractor.currentKeyguardState.map { it == AOD }
 
@@ -128,6 +139,17 @@ constructor(
             .flatMapLatestConflated { selectedSize ->
                 if (selectedSize == ClockSizeSetting.SMALL) {
                     flowOf(ClockSize.SMALL)
+                } else if (smallClockOnAod) {
+                    // Only with AOD on: with AOD off the device still dozes while the screen
+                    // is off, and switching the clock there made the large clock animate in
+                    // off-centre on every screen on.
+                    combine(
+                        dynamicClockSize,
+                        keyguardInteractor.isDozing,
+                        keyguardInteractor.isAodAvailable,
+                    ) { size, isDozing, isAodAvailable ->
+                        if (isDozing && isAodAvailable) ClockSize.SMALL else size
+                    }
                 } else {
                     dynamicClockSize
                 }
