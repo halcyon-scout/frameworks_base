@@ -75,6 +75,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
     private int mExpandAnimationWidth = -1;
     private int mExpandAnimationHeight = -1;
     private int mDrawableAlpha = 255;
+    private final org.halcyon.liquid.Liquid mLiquid;
     private final ColorStateList mLightColoredStatefulColors;
     private final ColorStateList mDarkColoredStatefulColors;
     private int mNormalColor;
@@ -102,6 +103,25 @@ public class NotificationBackgroundView extends View implements Dumpable,
                     com.android.internal.R.color.materialColorSurfaceContainerHigh);
         }
         mFocusOverlayStroke = getResources().getDimension(R.dimen.notification_focus_stroke_width);
+        mLiquid = org.halcyon.liquid.Liquid.bind(this,
+                org.halcyon.liquid.LiquidPolicy.NOTIFICATION, 22, this::updateLiquid);
+    }
+
+    private void updateLiquid() {
+        if (mLiquid == null) return;
+        if (mBackgroundBlurDrawable != null) {
+            int radius = mLiquid.active() ? mLiquid.blurRadius()
+                    : getResources().getDimensionPixelSize(R.dimen.notification_background_blur_radius);
+            mBackgroundBlurDrawable.setBlurRadius(radius);
+        }
+        if (mBackground != null) setDrawableAlpha(mDrawableAlpha);
+        invalidate();
+    }
+
+    private void drawLiquid(Canvas canvas, Rect bounds) {
+        if (bounds == null || !mLiquid.active()) return;
+        mLiquid.drawOn(canvas, bounds.left, bounds.top, bounds.right, bounds.bottom,
+                mCornerRadii, mCornerRadii[0], mDrawableAlpha);
     }
 
     @Override
@@ -153,6 +173,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
                 mBackground.setBounds(backgroundBounds);
                 mBackground.draw(canvas);
             }
+            drawLiquid(canvas, backgroundBounds);
 
             canvas.restore();
         }
@@ -246,6 +267,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
             }
             drawable.setBounds(left, top, right, bottom);
             drawable.draw(canvas);
+            drawLiquid(canvas, drawable.getBounds());
         }
     }
 
@@ -315,6 +337,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
             ((RippleDrawable) mBackground).setForceSoftware(true);
         }
         updateBackgroundRadii();
+        if (mLiquid.active()) updateLiquid();
         invalidate();
     }
 
@@ -354,6 +377,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
                                 mBackgroundBlurDrawable.setCallback(
                                         NotificationBackgroundView.this);
                                 mBackgroundBlurDrawable.setColor(mNormalColor);
+                                updateLiquid();
 
                                 updateBackgroundRadii();
                                 invalidate();
@@ -496,9 +520,11 @@ public class NotificationBackgroundView extends View implements Dumpable,
         if (mExpandAnimationRunning) {
             return;
         }
-        mBackground.setAlpha(drawableAlpha);
+        int adjusted = mLiquid == null || !mLiquid.active() ? drawableAlpha
+                : drawableAlpha * Math.max(78, mLiquid.opacityPercent()) / 100;
+        mBackground.setAlpha(adjusted);
         if (mBackgroundBlurDrawable != null) {
-            mBackgroundBlurDrawable.setAlpha(drawableAlpha);
+            mBackgroundBlurDrawable.setAlpha(adjusted);
         }
     }
 
