@@ -252,12 +252,14 @@ object KeyguardClockViewBinder {
                 if (it.parent != null) {
                     (it.parent as ViewGroup).removeView(it)
                 }
+                org.halcyon.liquid.Liquid.backing(it, org.halcyon.liquid.LiquidPolicy.CLOCK, 24f)
                 rootView.addView(it).apply { it.visibility = INVISIBLE }
             }
             clock.largeClock.layout.views.forEach {
                 if (it.parent != null) {
                     (it.parent as ViewGroup).removeView(it)
                 }
+                org.halcyon.liquid.Liquid.backing(it, org.halcyon.liquid.LiquidPolicy.CLOCK, 24f)
                 rootView.addView(it).apply { it.visibility = INVISIBLE }
             }
         }
