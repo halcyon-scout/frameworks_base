@@ -476,6 +476,7 @@ java_defaults {
 android_library {
     name: "SystemUI-core",
     srcs: [
+        ":halcyon-scout-liquid-src",
         "src/**/*.kt",
         "src/**/*.java",
         "src/**/I*.aidl",
