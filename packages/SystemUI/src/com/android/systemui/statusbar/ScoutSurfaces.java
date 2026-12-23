@@ -133,6 +133,7 @@ public final class ScoutSurfaces implements SensorEventListener {
         safely(() -> {
             ui.mDozing = dozing;
             ui.mLocked = locked;
+            org.halcyon.liquid.Liquid.systemState(ui.mOwner, dozing);
             if (locked || dozing) ui.hide();
             ui.updateSensor();
             ui.drawStrip();
@@ -216,6 +217,7 @@ public final class ScoutSurfaces implements SensorEventListener {
     private void reload() {
         hide();
         mOwner = ActivityManager.getCurrentUser() == UserHandle.USER_SYSTEM;
+        org.halcyon.liquid.Liquid.systemState(mOwner, mDozing);
         mPublicInfo = mOwner && Settings.Secure.getIntForUser(mContext.getContentResolver(),
                 Settings.Secure.LOCK_SCREEN_SHOW_NOTIFICATIONS, 0, UserHandle.USER_SYSTEM) != 0;
         mAlerts = option("alerts") == 1;
@@ -361,6 +363,7 @@ public final class ScoutSurfaces implements SensorEventListener {
         shape.setCornerRadius(dp(26));
         shape.setColor(Color.BLACK);
         v.setBackground(shape);
+        LiquidPanel.install(v, org.halcyon.liquid.LiquidPolicy.CUTOUT);
         v.setOnClickListener(view -> safely(() -> {
             hide();
             if (unlocked()) mContext.getSystemService(StatusBarManager.class).expandNotificationsPanel();
