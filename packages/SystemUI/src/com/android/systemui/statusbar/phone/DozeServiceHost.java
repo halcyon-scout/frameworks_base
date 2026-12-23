@@ -387,6 +387,7 @@ public final class DozeServiceHost implements DozeHost {
         TraceUtils.trace("DozeServiceHost#dozeTimeTick", () -> {
             mDozeInteractor.dozeTimeTick();
             mAuthController.dozeTimeTick();
+            com.android.systemui.statusbar.ScoutSurfaces.tick();
             if (mAmbientIndicationContainer instanceof DozeReceiver) {
                 ((DozeReceiver) mAmbientIndicationContainer).dozeTimeTick();
             }
