@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -53,6 +54,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalView
+import org.halcyon.liquid.Liquid
+import org.halcyon.liquid.LiquidPolicy
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -179,6 +185,17 @@ fun ContentScope.Tile(
         // TODO(b/361789146): Draw the shapes instead of clipping
         val tileShape by TileDefaults.animateTileShapeAsState(uiState)
         val animatedColor by animateColorAsState(colors.background, label = "QSTileBackgroundColor")
+        val host = LocalView.current
+        val material = remember(host) { mutableStateOf<Pair<Liquid?, Int>>(null to 0) }
+        DisposableEffect(host) {
+            val coating = Liquid.bind(host, LiquidPolicy.QS, 24f) {
+                val current = material.value
+                material.value = current.first to (current.second + 1)
+            }
+            material.value = coating to 0
+            onDispose { coating.close() }
+        }
+        val glass = material.value.first?.takeIf { it.active() }
         val isDualTarget = uiState.handlesToggleClick
         val hasLongClickEffect = uiState.hasLongClickEffect
         val interactionSource = remember { MutableInteractionSource() }
@@ -222,7 +239,10 @@ fun ContentScope.Tile(
         ) { modifier ->
             TileExpandable(
                 expandable = expandable,
-                color = { animatedColor },
+                color = {
+                    if (glass == null) animatedColor
+                    else animatedColor.copy(alpha = animatedColor.alpha * glass.opacityPercent() / 100f)
+                },
                 shape = tileShape,
                 squishiness = squishiness,
                 hapticsViewModel = hapticsViewModel.takeIf { hasLongClickEffect },
@@ -316,7 +336,14 @@ fun ContentScope.Tile(
                     accessibilityUiState = uiState.accessibilityUiState,
                     iconOnly = iconOnly,
                     isDualTarget = isDualTarget,
-                    modifier = contentRevealModifier,
+                    modifier = if (glass == null) contentRevealModifier else
+                        contentRevealModifier.drawBehind {
+                            material.value.first?.drawOn(
+                                drawContext.canvas.nativeCanvas, 0, 0,
+                                size.width.toInt(), size.height.toInt(), null,
+                                tileShape.topStart.toPx(size, this), 255,
+                            )
+                        },
                 ) {
                     val iconProvider: Context.() -> Icon = { getTileIcon(icon = icon) }
                     if (iconOnly) {
