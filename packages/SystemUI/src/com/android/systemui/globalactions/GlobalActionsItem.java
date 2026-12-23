@@ -41,6 +41,12 @@ public class GlobalActionsItem extends LinearLayout {
         super(context, attrs, defStyleAttr);
     }
 
+    @Override
+    protected void onFinishInflate() {
+        super.onFinishInflate();
+        org.halcyon.liquid.Liquid.outline(this, org.halcyon.liquid.LiquidPolicy.POWER, 24);
+    }
+
     private TextView getTextView() {
         return (TextView) findViewById(R.id.message);
     }
