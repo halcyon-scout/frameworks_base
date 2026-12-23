@@ -123,6 +123,7 @@ public class NotificationListener extends NotificationListenerWithPlugins implem
             final RankingMap completeMap = new RankingMap(newRankings.toArray(new Ranking[0]));
 
             for (StatusBarNotification sbn : notifications) {
+                ScoutSurfaces.posted(sbn, completeMap, false);
                 for (NotificationHandler listener : mNotificationHandlers) {
                     listener.onNotificationPosted(sbn, completeMap);
                 }
@@ -149,6 +150,7 @@ public class NotificationListener extends NotificationListenerWithPlugins implem
                 Log.wtf(TAG, "Missing ranking after plugins for " + key);
             }
             mMainExecutor.execute(() -> {
+                ScoutSurfaces.posted(sbn, rankingMap, true);
                 for (NotificationHandler handler : mNotificationHandlers) {
                     handler.onNotificationPosted(sbn, rankingMap);
                 }
@@ -173,6 +175,7 @@ public class NotificationListener extends NotificationListenerWithPlugins implem
                         + " reason " + reason);
             }
             mMainExecutor.execute(() -> {
+                ScoutSurfaces.removed(sbn.getKey());
                 for (NotificationHandler handler : mNotificationHandlers) {
                     handler.onNotificationRemoved(sbn, rankingMap, reason);
                 }
