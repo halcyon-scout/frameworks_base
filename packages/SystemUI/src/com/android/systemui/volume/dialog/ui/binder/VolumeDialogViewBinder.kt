@@ -113,6 +113,10 @@ constructor(
         // Root view of the Volume Dialog.
         val root: ViewGroup = dialog.requireViewById(R.id.volume_dialog)
         val mainSliderContainer: View? = root.findViewById(R.id.volume_dialog_main_slider_container)
+        com.android.systemui.statusbar.LiquidPanel.install(
+            root.findViewById<View>(R.id.volume_dialog_background),
+            org.halcyon.liquid.LiquidPolicy.VOLUME,
+        )
         root.accessibilityDelegate = Accessibility(viewModel)
         root.setOnHoverListener { _, event ->
             viewModel.onHover(
