@@ -314,6 +314,8 @@ public class NotificationShadeWindowControllerImpl
             windowContext.attachWindow(mWindowRootView);
         }
         mWindowManager.addView(mWindowRootView, mLp);
+        com.android.systemui.statusbar.ScoutSurfaces.attach(mWindowRootView);
+        updateScoutSurfaces(mCurrentState);
         // After the notification shade window is attached, set the fallback window type to attached
         // dialog, which override the window type if the attached window is not a sub-window.
         // Note that while the window type override won't affect the attached windows, such as
@@ -666,7 +668,15 @@ public class NotificationShadeWindowControllerImpl
         applyWindowLayoutParams();
     }
 
+    private void updateScoutSurfaces(NotificationShadeWindowState state) {
+        com.android.systemui.statusbar.ScoutSurfaces.state(mWindowRootView,
+                state.dozing && state.isKeyguardShowingAndNotOccluded()
+                        && !state.bouncerShowing && !state.isSwitchingUsers,
+                state.keyguardShowing || state.dozing || state.bouncerShowing || state.isSwitchingUsers);
+    }
+
     private void apply(NotificationShadeWindowState state) {
+        updateScoutSurfaces(state);
         logState(state);
         applyKeyguardFlags(state);
         applyFocusableFlag(state);
