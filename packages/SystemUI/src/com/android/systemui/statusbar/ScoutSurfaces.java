@@ -357,18 +357,18 @@ public final class ScoutSurfaces implements SensorEventListener {
         v.setGravity(Gravity.CENTER);
         v.setTextSize(14);
         v.setTypeface(Typeface.DEFAULT_BOLD);
-        v.setTextColor(0xffc7f9ee);
-        v.setPadding(dp(14), safe, dp(14), dp(9));
+        v.setTextColor(Color.WHITE);
+        v.setPadding(dp(18), safe, dp(18), dp(10));
         GradientDrawable shape = new GradientDrawable();
-        shape.setCornerRadius(dp(26));
-        shape.setColor(Color.BLACK);
+        shape.setCornerRadius(dp(28));
+        shape.setColor(0xe6000000);
         v.setBackground(shape);
         LiquidPanel.install(v, org.halcyon.liquid.LiquidPolicy.CUTOUT);
         v.setOnClickListener(view -> safely(() -> {
             hide();
             if (unlocked()) mContext.getSystemService(StatusBarManager.class).expandNotificationsPanel();
         }));
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(dp(162),
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(dp(188),
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_STATUS_BAR_SUB_PANEL,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -384,8 +384,15 @@ public final class ScoutSurfaces implements SensorEventListener {
         mBanner = v;
         mAlertKey = key;
         v.setAlpha(0f);
-        v.setScaleX(0.58f);
-        v.animate().alpha(1f).scaleX(1f).setDuration(170).start();
+        v.setScaleX(0.52f);
+        v.setScaleY(0.72f);
+        v.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(220)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(1.1f))
+                .start();
         mMain.postDelayed(mHide, 3200);
     }
 

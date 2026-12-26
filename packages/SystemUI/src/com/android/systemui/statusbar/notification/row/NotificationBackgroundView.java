@@ -118,10 +118,25 @@ public class NotificationBackgroundView extends View implements Dumpable,
         invalidate();
     }
 
+    private final android.graphics.Paint mLiquidRimPaint =
+            new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+    private final android.graphics.Path mLiquidRimPath = new android.graphics.Path();
+    private final android.graphics.RectF mLiquidRimRect = new android.graphics.RectF();
+
     private void drawLiquid(Canvas canvas, Rect bounds) {
         if (bounds == null || !mLiquid.active()) return;
         mLiquid.drawOn(canvas, bounds.left, bounds.top, bounds.right, bounds.bottom,
                 mCornerRadii, mCornerRadii[0], mDrawableAlpha);
+        float stroke = getResources().getDisplayMetrics().density * 0.85f;
+        mLiquidRimRect.set(bounds.left + stroke * 0.5f, bounds.top + stroke * 0.5f,
+                bounds.right - stroke * 0.5f, bounds.bottom - stroke * 0.5f);
+        mLiquidRimPath.reset();
+        mLiquidRimPath.addRoundRect(mLiquidRimRect, mCornerRadii, android.graphics.Path.Direction.CW);
+        mLiquidRimPaint.setStyle(android.graphics.Paint.Style.STROKE);
+        mLiquidRimPaint.setStrokeWidth(stroke);
+        mLiquidRimPaint.setColor(android.graphics.Color.argb(
+                Math.round(72 * (mDrawableAlpha / 255f)), 255, 255, 255));
+        canvas.drawPath(mLiquidRimPath, mLiquidRimPaint);
     }
 
     @Override

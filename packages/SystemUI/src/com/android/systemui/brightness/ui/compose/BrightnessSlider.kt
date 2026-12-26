@@ -45,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.derivedStateOf
@@ -62,12 +63,15 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
@@ -75,6 +79,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import org.halcyon.liquid.Liquid
+import org.halcyon.liquid.LiquidPolicy
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -185,6 +192,17 @@ fun BrightnessSlider(
     val iconSize = dimensions.iconSize
     val inactiveIconColor = colors.inactiveTickColor
     val isNestUi = LocalNestUiQsStyle.current
+    val host = LocalView.current
+    val material = remember(host) { mutableStateOf<Pair<Liquid?, Int>>(null to 0) }
+    DisposableEffect(host) {
+        val coating = Liquid.bind(host, LiquidPolicy.QS, 24f) {
+            val current = material.value
+            material.value = current.first to (current.second + 1)
+        }
+        material.value = coating to 0
+        onDispose { coating.close() }
+    }
+    val glass = material.value.first?.takeIf { it.active() }
     // Offset from the right
     val trackIcon: DrawScope.(Offset, Color, Float) -> Unit = remember {
         { offset, color, alpha ->
@@ -203,7 +221,7 @@ fun BrightnessSlider(
         }
     }
 
-    if (isNestUi) {
+    if (isNestUi || glass != null) {
         val currentLayoutDirection = LocalLayoutDirection.current
         val currentOnDrag by rememberUpdatedState(onDrag)
         val currentOnStop by rememberUpdatedState(onStop)
@@ -280,8 +298,13 @@ fun BrightnessSlider(
                         val cornerRadius = CornerRadius(r, r)
 
                         // Inactive track: full pill
+                        val trackColor =
+                            if (glass == null) colors.inactiveTrackColor
+                            else colors.inactiveTrackColor.copy(
+                                alpha = colors.inactiveTrackColor.alpha * glass.opacityPercent() / 100f
+                            )
                         drawRoundRect(
-                            color = colors.inactiveTrackColor,
+                            color = trackColor,
                             topLeft = Offset.Zero,
                             size = size,
                             cornerRadius = cornerRadius,
@@ -297,12 +320,38 @@ fun BrightnessSlider(
                                 Offset(0f, 0f)
                             }
 
+                        val fillColor =
+                            if (glass == null) colors.activeTrackColor
+                            else Color.White.copy(alpha = 0.88f)
                         drawRoundRect(
-                            color = colors.activeTrackColor,
+                            color = fillColor,
                             topLeft = fillTopLeft,
                             size = Size(fillWidth, h),
                             cornerRadius = cornerRadius,
                         )
+
+                        if (glass != null) {
+                            glass.drawOn(
+                                drawContext.canvas.nativeCanvas, 0, 0,
+                                w.toInt(), h.toInt(), null, r, 255,
+                            )
+                            val strokePx = 1.dp.toPx()
+                            drawRoundRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.50f),
+                                        Color.White.copy(alpha = 0.16f),
+                                        Color.White.copy(alpha = 0.08f),
+                                    ),
+                                    start = Offset.Zero,
+                                    end = Offset(w, h),
+                                ),
+                                topLeft = Offset(strokePx / 2f, strokePx / 2f),
+                                size = Size(w - strokePx, h - strokePx),
+                                cornerRadius = cornerRadius,
+                                style = Stroke(width = strokePx),
+                            )
+                        }
 
                         // Brightness icon at the start side
                         val iconW = iconSize.toSize().width
@@ -315,11 +364,12 @@ fun BrightnessSlider(
                             }
                         val iconTopLeftY = r - iconH / 2f
 
+                        val iconTint = if (glass == null) activeIconColor else Color(0xFF1C1C1E)
                         translate(iconTopLeftX, iconTopLeftY) {
                             with(painter) {
                                 draw(
                                     iconSize.toSize(),
-                                    colorFilter = ColorFilter.tint(activeIconColor),
+                                    colorFilter = ColorFilter.tint(iconTint),
                                 )
                             }
                         }

@@ -121,6 +121,12 @@ public class PhoneStatusBarView extends FrameLayout {
     public void onFinishInflate() {
         super.onFinishInflate();
         mCutoutSpace = findViewById(R.id.cutout_space_view);
+        android.widget.TextView clock = findViewById(R.id.clock);
+        if (clock != null) {
+            clock.setTypeface(android.graphics.Typeface.create(
+                    "sans-serif-medium", android.graphics.Typeface.BOLD));
+            clock.setLetterSpacing(-0.015f);
+        }
 
         updateResources();
     }

@@ -117,6 +117,10 @@ constructor(
             root.findViewById<View>(R.id.volume_dialog_background),
             org.halcyon.liquid.LiquidPolicy.VOLUME,
         )
+        com.android.systemui.statusbar.LiquidPanel.install(
+            root.findViewById<View>(R.id.ringer_buttons_background),
+            org.halcyon.liquid.LiquidPolicy.VOLUME,
+        )
         root.accessibilityDelegate = Accessibility(viewModel)
         root.setOnHoverListener { _, event ->
             viewModel.onHover(

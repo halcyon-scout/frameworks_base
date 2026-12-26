@@ -42,6 +42,14 @@ public class GlobalActionsLayoutLite extends GlobalActionsLayout {
         setOnClickListener(v -> { }); // Prevent parent onClickListener from triggering
     }
 
+    @Override
+    protected void onFinishInflate() {
+        super.onFinishInflate();
+        com.android.systemui.statusbar.LiquidPanel.install(
+                findViewById(android.R.id.list),
+                org.halcyon.liquid.LiquidPolicy.POWER);
+    }
+
     @VisibleForTesting
     @Override
     protected boolean shouldReverseListItems() {

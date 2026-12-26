@@ -96,8 +96,14 @@ constructor(
         val configurationBasedDimensions = MutableStateFlow(loadFromResources(view))
         val hapticsViewModel = hapticsViewModelFactory.create()
         val cornerRadius = view.resources.getDimension(R.dimen.keyguard_affordance_fixed_radius)
+        val cornerRadiusDp = cornerRadius / view.resources.displayMetrics.density
         val blurRadius =
             view.resources.getDimensionPixelSize(R.dimen.keyguard_shortcuts_blur_radius)
+        org.halcyon.liquid.Liquid.outline(
+            view,
+            org.halcyon.liquid.LiquidPolicy.CLOCK,
+            cornerRadiusDp,
+        )
 
         val disposableHandle =
             view.repeatWhenAttached {

@@ -59,9 +59,13 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalView
 import org.halcyon.liquid.Liquid
 import org.halcyon.liquid.LiquidPolicy
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -196,6 +200,10 @@ fun ContentScope.Tile(
             onDispose { coating.close() }
         }
         val glass = material.value.first?.takeIf { it.active() }
+        val effectiveShape =
+            if (glass == null) tileShape
+            else if (iconOnly) RoundedCornerShape(50)
+            else RoundedCornerShape(26.dp)
         val isDualTarget = uiState.handlesToggleClick
         val hasLongClickEffect = uiState.hasLongClickEffect
         val interactionSource = remember { MutableInteractionSource() }
@@ -243,7 +251,7 @@ fun ContentScope.Tile(
                     if (glass == null) animatedColor
                     else animatedColor.copy(alpha = animatedColor.alpha * glass.opacityPercent() / 100f)
                 },
-                shape = tileShape,
+                shape = effectiveShape,
                 squishiness = squishiness,
                 hapticsViewModel = hapticsViewModel.takeIf { hasLongClickEffect },
                 modifier =
@@ -338,10 +346,27 @@ fun ContentScope.Tile(
                     isDualTarget = isDualTarget,
                     modifier = if (glass == null) contentRevealModifier else
                         contentRevealModifier.drawBehind {
+                            val cornerPx = effectiveShape.topStart.toPx(size, this)
                             material.value.first?.drawOn(
                                 drawContext.canvas.nativeCanvas, 0, 0,
                                 size.width.toInt(), size.height.toInt(), null,
-                                tileShape.topStart.toPx(size, this), 255,
+                                cornerPx, 255,
+                            )
+                            val strokePx = 1.dp.toPx()
+                            drawRoundRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.46f),
+                                        Color.White.copy(alpha = 0.14f),
+                                        Color.White.copy(alpha = 0.08f),
+                                    ),
+                                    start = Offset.Zero,
+                                    end = Offset(size.width, size.height),
+                                ),
+                                topLeft = Offset(strokePx / 2f, strokePx / 2f),
+                                size = Size(size.width - strokePx, size.height - strokePx),
+                                cornerRadius = CornerRadius(cornerPx, cornerPx),
+                                style = Stroke(width = strokePx),
                             )
                         },
                 ) {
